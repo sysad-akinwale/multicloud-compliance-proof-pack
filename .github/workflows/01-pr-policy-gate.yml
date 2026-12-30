@@ -1,0 +1,183 @@
+name: "01 - Multi-Cloud OPA Policy Gate"
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - "policies/**"
+      - "scripts/**"
+      - ".github/workflows/01-pr-policy-gate.yml"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  CONFTEST_VERSION: "0.56.0"
+
+jobs:
+  opa-unit-tests:
+    name: "Verify Rego Control Logic"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OPA
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: latest
+
+      - name: Run Rego Unit Tests
+        run: opa test policies/ -v
+
+  validate-terraform:
+    name: "Validate Terraform (${{ matrix.cloud }})"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cloud: [aws, azure, gcp]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Init and Validate (${{ matrix.cloud }})
+        working-directory: infra/${{ matrix.cloud }}
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+  terraform-policy-gate:
+    name: "Evaluate Plan (${{ matrix.cloud }})"
+    needs: [opa-unit-tests, validate-terraform]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cloud: [aws, azure, gcp]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Install Conftest (Checksum Verified)
+        if: >-
+          matrix.cloud == 'aws' ||
+          (matrix.cloud == 'azure' && vars.AZURE_OIDC_ENABLED == 'true') ||
+          (matrix.cloud == 'gcp' && vars.GCP_OIDC_ENABLED == 'true')
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}"
+          ARCHIVE="conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz"
+          curl -sSLfO "${BASE_URL}/${ARCHIVE}"
+          curl -sSLfO "${BASE_URL}/checksums.txt"
+          grep " ${ARCHIVE}$" checksums.txt | sha256sum -c -
+          tar -xzf "${ARCHIVE}" conftest
+          sudo mv conftest /usr/local/bin/conftest
+          rm -f "${ARCHIVE}" checksums.txt
+          conftest --version
+
+      - name: Skip Notice for Unconfigured Cloud OIDC
+        if: >-
+          (matrix.cloud == 'azure' && vars.AZURE_OIDC_ENABLED != 'true') ||
+          (matrix.cloud == 'gcp' && vars.GCP_OIDC_ENABLED != 'true')
+        run: |
+          echo "::notice::Live 'terraform plan' for ${{ matrix.cloud }} requires OIDC federation (azurerm/google providers authenticate during Configure). HCL syntax was validated via 'terraform validate' and Rego rules passed via 'opa test'. Enable via repo var ${GITHUB_CLOUD^^}_OIDC_ENABLED=true."
+        env:
+          GITHUB_CLOUD: ${{ matrix.cloud }}
+
+      - name: Generate AWS Plan JSON (Offline Mode)
+        if: matrix.cloud == 'aws'
+        working-directory: infra/aws
+        env:
+          AWS_ACCESS_KEY_ID: mock
+          AWS_SECRET_ACCESS_KEY: mock
+          AWS_DEFAULT_REGION: us-east-1
+        run: |
+          terraform init -backend=false
+          terraform plan -refresh=false -out=tfplan.binary
+          terraform show -json tfplan.binary > tfplan.json
+
+      - name: Azure OIDC Login & Plan JSON
+        if: matrix.cloud == 'azure' && vars.AZURE_OIDC_ENABLED == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Generate Azure Plan JSON
+        if: matrix.cloud == 'azure' && vars.AZURE_OIDC_ENABLED == 'true'
+        working-directory: infra/azure
+        run: |
+          terraform init -backend=false
+          terraform plan -out=tfplan.binary
+          terraform show -json tfplan.binary > tfplan.json
+
+      - name: GCP OIDC Login
+        if: matrix.cloud == 'gcp' && vars.GCP_OIDC_ENABLED == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Generate GCP Plan JSON
+        if: matrix.cloud == 'gcp' && vars.GCP_OIDC_ENABLED == 'true'
+        working-directory: infra/gcp
+        run: |
+          terraform init -backend=false
+          terraform plan -out=tfplan.binary
+          terraform show -json tfplan.binary > tfplan.json
+
+      - name: Evaluate Plan Against OPA Policies
+        if: >-
+          matrix.cloud == 'aws' ||
+          (matrix.cloud == 'azure' && vars.AZURE_OIDC_ENABLED == 'true') ||
+          (matrix.cloud == 'gcp' && vars.GCP_OIDC_ENABLED == 'true')
+        id: conftest
+        continue-on-error: true
+        run: |
+          conftest test "infra/${{ matrix.cloud }}/tfplan.json" \
+            --policy "policies/${{ matrix.cloud }}" \
+            --all-namespaces \
+            --output json > "opa-result-${{ matrix.cloud }}.json"
+          cat "opa-result-${{ matrix.cloud }}.json"
+
+      - name: Post Compliance Findings to PR
+        if: steps.conftest.outcome == 'failure'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const raw = fs.readFileSync('opa-result-${{ matrix.cloud }}.json', 'utf8');
+            const results = JSON.parse(raw);
+            const failures = results
+              .flatMap(r => r.failures || [])
+              .map(f => `- ❌ ${f.msg}`)
+              .join('\n');
+            const body = [
+              `### 🛡️ GRC Compliance Gate Failed (${{ matrix.cloud }})`,
+              '',
+              'The proposed infrastructure change violates policy-as-code controls:',
+              '',
+              failures,
+              '',
+              '*Merge blocked until resolved.*'
+            ].join('\n');
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body
+            });
+
+      - name: Enforce Policy Gate
+        if: steps.conftest.outcome == 'failure'
+        run: exit 1

@@ -1,0 +1,111 @@
+name: "03 - Drift Detection & Human-Approved Remediation"
+
+on:
+  workflow_dispatch:
+  # Uncomment once AWS OIDC backend + ENABLE_DRIFT_DETECTION=true are configured:
+  # schedule:
+  #   - cron: "0 */6 * * *"
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+jobs:
+  detect-drift:
+    name: "Detect AWS Infrastructure Drift"
+    runs-on: ubuntu-latest
+    outputs:
+      drift_detected: ${{ steps.plan.outputs.drift }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip Notice When Drift Backend Is Unconfigured
+        if: vars.ENABLE_DRIFT_DETECTION != 'true'
+        id: skip
+        run: |
+          echo "::notice::Live AWS drift detection is gated behind repo var ENABLE_DRIFT_DETECTION=true and AWS_DRIFT_ROLE_ARN secret."
+
+      - name: Configure AWS Credentials via OIDC
+        if: vars.ENABLE_DRIFT_DETECTION == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DRIFT_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Setup Terraform
+        if: vars.ENABLE_DRIFT_DETECTION == 'true'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Check Drift via Terraform Exit Code
+        if: vars.ENABLE_DRIFT_DETECTION == 'true'
+        id: plan
+        working-directory: infra/aws
+        run: |
+          terraform init
+          set +e
+          terraform plan -detailed-exitcode -var="offline_plan=false" -out=remediate.tfplan
+          EXIT_CODE=$?
+          set -e
+          if [ "${EXIT_CODE}" -eq 2 ]; then
+            echo "drift=true" >> "${GITHUB_OUTPUT}"
+          elif [ "${EXIT_CODE}" -eq 0 ]; then
+            echo "drift=false" >> "${GITHUB_OUTPUT}"
+          else
+            exit "${EXIT_CODE}"
+          fi
+
+      - name: Upload Reviewed Remediation Plan Artifact
+        if: steps.plan.outputs.drift == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: remediate-plan-${{ github.run_id }}
+          path: infra/aws/remediate.tfplan
+          retention-days: 7
+
+      - name: Open Audit Drift Issue
+        if: steps.plan.outputs.drift == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: '🚨 Compliance Drift Detected in AWS Baseline',
+              body: `Drift detection identified out-of-band state changes.\n\n**Action Required:** Inspect artifact \`remediate-plan-${context.runId}\` in Workflow Run #${context.runId}, then approve the \`production-remediation\` environment gate to apply the exact reviewed plan.`,
+              labels: ['compliance-drift', 'requires-approval']
+            });
+
+  approve-and-remediate:
+    name: "Human-Approved Auto-Remediation"
+    needs: detect-drift
+    if: needs.detect-drift.outputs.drift_detected == 'true'
+    runs-on: ubuntu-latest
+    environment: production-remediation
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DRIFT_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Download Reviewed Remediation Plan
+        uses: actions/download-artifact@v4
+        with:
+          name: remediate-plan-${{ github.run_id }}
+          path: infra/aws
+
+      - name: Apply Exact Approved Plan
+        working-directory: infra/aws
+        run: |
+          terraform init
+          terraform apply -input=false remediate.tfplan

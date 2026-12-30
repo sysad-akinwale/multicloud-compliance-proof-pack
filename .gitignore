@@ -1,0 +1,20 @@
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.binary
+tfplan.json
+.terraform.lock.hcl
+
+# OPA / Evidence transient outputs
+opa-result-*.json
+opa-*.json
+evidence-*.json
+evidence-*.cosign.bundle
+
+# Python / OS / Backups
+__pycache__/
+*.py[cod]
+*.bak
+.DS_Store
