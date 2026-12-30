@@ -2,7 +2,7 @@
 
 * **Status:** Accepted
 * **Date:** 2026-12-30
-* **Control Mapping:** SOC 2 CC6.1, CC8.1 | NIST 800-53 CM-2, CM-3 | NIST 800-171 Rev. 2 3.4.2, 3.4.3
+* **Control Mapping:** SOC 2 CC6.1, CC8.1 | NIST 800-53 CM-2, CM-3 | NIST 800-171 Rev. 2 3.4.2, 3.4.3 | PCI DSS v4.0.1 Req 6.5.1
 
 ## Context
 Operating across AWS, Azure, and GCP introduces three separate native policy engines (AWS Config / SCPs, Azure Policy, GCP Organization Policy). Relying exclusively on cloud-native controls introduces policy drift across providers, delays feedback until post-deployment (detective rather than preventive), and requires compliance engineers to maintain three distinct DSLs.

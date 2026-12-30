@@ -2,7 +2,7 @@
 
 * **Status:** Accepted
 * **Date:** 2026-12-30
-* **Control Mapping:** SOC 2 CC7.4, CC8.1 | NIST 800-53 IR-4, CM-3 | NIST 800-171 Rev. 2 3.4.3, 3.6.1 | PCI-DSS v4.0 11.5.2
+* **Control Mapping:** SOC 2 CC7.4, CC8.1 | NIST 800-53 IR-4, CM-3 | NIST 800-171 Rev. 2 3.4.3, 3.6.1 | PCI DSS v4.0.1 Req 6.5.1, 11.5.2
 
 ## Context
 When out-of-band configuration drift occurs in production, zero-touch remediation (`terraform apply -auto-approve`) minimizes Mean Time to Remediate (MTTR) but risks reverting an emergency hotfix intentionally applied during an active incident. Additionally, running a blind `terraform apply` on a fresh runner introduces a TOCTOU gap where the applied state differs from what the engineer reviewed.

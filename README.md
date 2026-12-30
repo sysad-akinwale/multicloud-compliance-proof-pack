@@ -56,7 +56,7 @@ flowchart LR
 
 ## 3. Control-to-Code Summary
 
-See [`docs/control-matrix.md`](./docs/control-matrix.md) for the full mapping across **SOC 2 Type II**, **NIST SP 800-53 Rev. 5**, **NIST SP 800-171 Rev. 2**, and **PCI-DSS v4.0**.
+See [`docs/control-matrix.md`](./docs/control-matrix.md) for the full mapping across **SOC 2 Type II**, **NIST SP 800-53 Rev. 5**, **NIST SP 800-171 Rev. 2**, and **PCI DSS v4.0.1**.
 
 | Cloud | Core Rule | Policy | Unit Tests |
 | :--- | :--- | :--- | :--- |
