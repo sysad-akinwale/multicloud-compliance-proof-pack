@@ -90,7 +90,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "audit_vault_sse" 
   rule {
     apply_server_side_encryption_by_default {
       kms_master_key_id = aws_kms_key.audit_vault_key.arn
-      sse_algorithm     = "aws:kms"
+      sse_algorithm     = "AES256"
     }
     bucket_key_enabled = true
   }
