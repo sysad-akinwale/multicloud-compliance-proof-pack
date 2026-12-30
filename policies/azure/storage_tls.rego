@@ -13,7 +13,7 @@ deny contains msg if {
 	not tls in allowed_tls_versions
 
 	msg := sprintf(
-		"[SOC2-CC6.7 | NIST-SC-8 | NIST-800-171-3.13.8 | PCI-DSS-4.2.1] Azure Storage Account '%s' must enforce min_tls_version in {'TLS1_2', 'TLS1_3'}. Found: '%s'.",
+		"[SOC2-CC6.7 | NIST-SC-8 | NIST-800-171-3.13.8 | PCI-DSS-4.0.1-4.2.1] Azure Storage Account '%s' must enforce min_tls_version in {'TLS1_2', 'TLS1_3'}. Found: '%s'.",
 		[resource.address, tls],
 	)
 }

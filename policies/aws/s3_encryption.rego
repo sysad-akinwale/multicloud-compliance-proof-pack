@@ -13,7 +13,7 @@ deny contains msg if {
 	sse != "aws:kms"
 
 	msg := sprintf(
-		"[SOC2-CC6.1 | NIST-SC-28 | NIST-800-171-3.13.16 | PCI-DSS-3.5] AWS S3 encryption config '%s' must enforce 'aws:kms'. Found: '%s'.",
+		"[SOC2-CC6.1 | NIST-SC-28 | NIST-800-171-3.13.16 | PCI-DSS-4.0.1-3.5] AWS S3 encryption config '%s' must enforce 'aws:kms'. Found: '%s'.",
 		[resource.address, sse],
 	)
 }
